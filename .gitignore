@@ -1,0 +1,6 @@
+/OTarpit
+*.exe
+*.test
+*.out
+dist/
+build/
