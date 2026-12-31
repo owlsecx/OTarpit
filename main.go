@@ -20,7 +20,7 @@ const APPNAME = "OTarpit"
 
 const TAGLINE = "TCP Tarpit / Sticky Honeypot"
 
-const VERSION = "1.0"
+const VERSION = "2.0.0"
 
 const CATEGORY = "ONet"
 
@@ -39,7 +39,7 @@ var (
 	fEmit    = flag.String("emit", "", "emit config: systemd|nft")
 	fLive    = flag.Bool("live", false, "actually bind and tarpit (lab only)")
 	fSeconds = flag.Int("seconds", 10, "live accept duration seconds")
-	fFormat  = flag.String("format", "txt", "report format")
+	fFormat  = flag.String("format", "", "report format")
 	fOutput  = flag.String("output", "", "write to FILE")
 	fNoColor = flag.Bool("no-color", false, "disable colour")
 	fDemo    = flag.Bool("demo", false, "run demonstration")
@@ -62,11 +62,13 @@ func usage() {
 	fmt.Println("    --window N        bytes per write (default 1)")
 	fmt.Println("    --delay MS        stall delay (default 500)")
 	fmt.Println("    --max N --per-ip N --idle SEC")
-	fmt.Println("    --log FILE        analyse event log")
+	fmt.Println("    --log FILE        analyse event log: TIME SRC:PORT DSTPORT ACTION [BYTES]")
 	fmt.Println("    --emit WHICH      systemd|nft")
 	fmt.Println("    --live            actually bind (requires lab authorisation)")
 	fmt.Println("    --seconds N       live duration (default 10)")
-	fmt.Println("    --format/--output/--no-color/--demo/--version/-h")
+	fmt.Println("    --format FMT      txt|md|json|csv|sarif|html (default: ending of --output)")
+	fmt.Println("    --output FILE     write the report to FILE")
+	fmt.Println("    --no-color/--demo/--selftest/--version/-h")
 	fmt.Println()
 	fmt.Println("  " + col("ATT&CK", R+B) + "  T1499 Endpoint DoS · T1046 Service Discovery · T1110 Brute Force")
 	line(64)
@@ -95,6 +97,12 @@ func main() {
 	if *fNoColor {
 		noColor = true
 	}
+	if f, err := chooseFormat(*fFormat, *fOutput); err != nil {
+		errMsg(err.Error())
+		os.Exit(2)
+	} else {
+		*fFormat = f
+	}
 	if *fVersion {
 		fmt.Printf("%s %s (%s)\n", APPNAME, VERSION, CATEGORY)
 		return
@@ -103,6 +111,11 @@ func main() {
 		os.Exit(runSelfTest())
 	}
 	if *fDemo {
+		if *fOutput != "" {
+			emitReport(analyseEvents(demoEvents()), "synthetic demo")
+			okMsg("wrote " + *fOutput)
+			return
+		}
 		runDemo()
 		return
 	}
@@ -113,7 +126,7 @@ func main() {
 	// if any policy flag explicitly set, audit policy
 	set := false
 	flag.Visit(func(fl *flag.Flag) {
-		if fl.Name == "listen" || fl.Name == "window" || fl.Name == "delay" || fl.Name == "max" {
+		if fl.Name == "listen" || fl.Name == "window" || fl.Name == "delay" || fl.Name == "max" || fl.Name == "per-ip" || fl.Name == "idle" {
 			set = true
 		}
 	})
@@ -145,20 +158,17 @@ func runCLI() {
 			errMsg("unknown emit")
 			os.Exit(2)
 		}
-		writeOutput(*fOutput, out)
-		return
-	}
-	if *fLog != "" {
-		lines, err := readLinesFromFile(*fLog)
-		if err != nil {
+		if err := writeOutput(*fOutput, out); err != nil {
 			errMsg(err.Error())
 			os.Exit(1)
 		}
-		var ev []ConnEvent
-		for _, ln := range lines {
-			if e, ok := parseEventLine(ln); ok {
-				ev = append(ev, e)
-			}
+		return
+	}
+	if *fLog != "" {
+		ev, err := loadEvents(*fLog)
+		if err != nil {
+			errMsg(err.Error())
+			os.Exit(1)
 		}
 		emitReport(analyseEvents(ev), *fLog)
 		return

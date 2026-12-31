@@ -9,14 +9,14 @@ func interactive() {
 	p := defaultPolicy()
 	for {
 		choice := menu("OTarpit — Sticky Honeypot", []string{
-			"Edit / show policy",
+			"Show policy",
 			"Validate policy",
 			"Simulate engagement",
 			"Analyse event log",
 			"Emit systemd unit",
 			"Emit nftables redirect",
 			"Show banner variants",
-			"Export report",
+			"Export the policy report",
 		})
 		switch strings.ToLower(choice) {
 		case "0", "00", "q", "exit":
@@ -55,18 +55,14 @@ func interactive() {
 			path := prompt("event log (blank=demo)")
 			var ev []ConnEvent
 			if path == "" {
+				warnMsg("made-up demo events")
 				ev = demoEvents()
 			} else {
-				lines, err := readLinesFromFile(path)
-				if err != nil {
+				var err error
+				if ev, err = loadEvents(path); err != nil {
 					errMsg(err.Error())
 					pause()
 					continue
-				}
-				for _, ln := range lines {
-					if e, ok := parseEventLine(ln); ok {
-						ev = append(ev, e)
-					}
 				}
 			}
 			printFindingsTable(analyseEvents(ev))
@@ -91,12 +87,16 @@ func interactive() {
 		case "8":
 			clear()
 			banner()
-			f := prompt("format")
-			if f == "" {
-				f = "txt"
+			f, err := chooseFormat(prompt("format txt/md/json/csv/sarif/html"), "")
+			if err == nil {
+				path := prompt("output (blank=print)")
+				if err = writeOutput(path, renderReport(f, buildReport(p.Listen, validatePolicy(p)))); err == nil && path != "" {
+					okMsg("wrote " + path)
+				}
 			}
-			path := prompt("output (blank=print)")
-			writeOutput(path, renderReport(f, buildReport("tarpit", validatePolicy(p))))
+			if err != nil {
+				errMsg(err.Error())
+			}
 			pause()
 		default:
 			errMsg("invalid")

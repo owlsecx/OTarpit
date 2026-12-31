@@ -93,19 +93,19 @@ var owlHelpAbout = []string{
 }
 
 var owlHelpFlow = []string{
-	"Type the number of an option and press Enter. Start by showing or editing the policy, validate it, then simulate an engagement to see how the stall behaves. [H] opens this help, [0] or q quits.",
+	"Type the number of an option and press Enter. Start by showing the policy, validate it, then simulate an engagement to see how the stall behaves. [H] opens this help, [0] or q quits.",
 	"Everything is also available from the command line (see page 2) for scripting and for the lab-only live mode.",
 }
 
 var owlHelpMenu = []owlHelpItem{
-	{"1", "Edit / show policy: the current tarpit parameters (listen address, window bytes, write delay, connection caps, idle timeout)."},
+	{"1", "Show policy: the current tarpit parameters (listen address, window bytes, write delay, connection caps, idle timeout)."},
 	{"2", "Validate policy: checks the policy for unsafe or ineffective settings and prints graded findings with a severity summary."},
 	{"3", "Simulate engagement: models scanner connections against the policy and shows the resulting accept/stall/drop events."},
 	{"4", "Analyse event log: reads a tarpit event log and flags scanning sources and abnormal patterns as findings."},
 	{"5", "Emit systemd unit: prints a ready-to-install systemd service for running the tarpit."},
 	{"6", "Emit nftables redirect: prints an nft rule that redirects a port range into the tarpit listener."},
 	{"7", "Show banner variants: sample service banners the tarpit can present to engaged clients."},
-	{"8", "Export report: writes the current findings as txt / md / json / csv / sarif."},
+	{"8", "Export the policy report: txt / md / json / csv / sarif / html."},
 }
 
 var owlHelpTips = []owlHelpItem{

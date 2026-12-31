@@ -6,6 +6,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -108,20 +109,28 @@ func validatePolicy(p TarpitPolicy) []Finding {
 	return fs
 }
 
+// parseEventLine reads: TIME SRC[:PORT] DSTPORT ACTION [BYTES] [NOTE...]
 func parseEventLine(line string) (ConnEvent, bool) {
-	// TIME SRC:PORT DSTPORT ACTION [BYTES] [NOTE...]
 	f := strings.Fields(line)
 	if len(f) < 4 {
 		return ConnEvent{}, false
 	}
-	e := ConnEvent{Time: time.Now(), Action: strings.ToLower(f[3])}
-	if t, err := time.Parse(time.RFC3339, f[0]); err == nil {
-		e.Time = t
+	e := ConnEvent{Action: strings.ToLower(f[3])}
+	switch e.Action {
+	case "accept", "reject", "timeout", "close":
+	default:
+		return ConnEvent{}, false
 	}
-	if hp := strings.SplitN(f[1], ":", 2); len(hp) == 2 {
-		e.SrcIP, e.SrcPort = hp[0], atoiSafe(hp[1])
-	} else {
-		e.SrcIP = f[1]
+	t, err := time.Parse(time.RFC3339, f[0])
+	if err != nil {
+		return ConnEvent{}, false
+	}
+	e.Time, e.SrcIP = t, strings.Trim(f[1], "[]")
+	if host, port, err := net.SplitHostPort(f[1]); err == nil {
+		e.SrcIP, e.SrcPort = host, atoiSafe(port)
+	}
+	if net.ParseIP(e.SrcIP) == nil {
+		return ConnEvent{}, false
 	}
 	e.DstPort = atoiSafe(f[2])
 	if len(f) >= 5 {
@@ -131,6 +140,24 @@ func parseEventLine(line string) (ConnEvent, bool) {
 		e.Note = strings.Join(f[5:], " ")
 	}
 	return e, true
+}
+
+// loadEvents reads an event log; a file without a single event is an error.
+func loadEvents(path string) ([]ConnEvent, error) {
+	lines, err := readLinesFromFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var ev []ConnEvent
+	for _, ln := range lines {
+		if e, ok := parseEventLine(ln); ok {
+			ev = append(ev, e)
+		}
+	}
+	if len(ev) == 0 {
+		return nil, fmt.Errorf("%s: no event in it (expected TIME SRC:PORT DSTPORT accept|reject|timeout|close [BYTES])", path)
+	}
+	return ev, nil
 }
 
 func aggregateAttackers(events []ConnEvent) []AttackerStat {
@@ -192,6 +219,8 @@ func analyseEvents(events []ConnEvent) []Finding {
 	return fs
 }
 
+// renderSystemdUnit: every hour the service writes its report to the journal
+// and starts again.
 func renderSystemdUnit(p TarpitPolicy) string {
 	return fmt.Sprintf(`[Unit]
 Description=OTarpit sticky honeypot
@@ -199,15 +228,15 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/OTarpit --listen %s --window %d --delay %d --max %d --per-ip %d
-Restart=on-failure
+ExecStart=/usr/local/bin/OTarpit --listen %s --window %d --delay %d --max %d --per-ip %d --idle %d --live --seconds 3600
+Restart=always
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 
 [Install]
 WantedBy=multi-user.target
-`, p.Listen, p.WindowBytes, p.DelayMS, p.MaxConns, p.MaxPerIP)
+`, p.Listen, p.WindowBytes, p.DelayMS, p.MaxConns, p.MaxPerIP, p.IdleTimeoutS)
 }
 
 func renderNftRedirect(p TarpitPolicy, fromPort int) string {
@@ -269,17 +298,23 @@ func liveAccept(p TarpitPolicy, stopAfter time.Duration) ([]ConnEvent, error) {
 	if p.MaxConns <= 0 || p.MaxConns > 256 {
 		return nil, errors.New("MaxConns out of safe range (1..256)")
 	}
+	if p.WindowBytes < 1 || p.WindowBytes > 64 {
+		return nil, errors.New("window out of range (1..64 bytes)")
+	}
 	ln, err := net.Listen("tcp", p.Listen)
 	if err != nil {
 		return nil, err
 	}
 	defer ln.Close()
+	_, portText, _ := net.SplitHostPort(ln.Addr().String())
+	port := atoiSafe(portText)
+	var mu sync.Mutex // the connections count and write into the events, too
 	var events []ConnEvent
 	deadline := time.Now().Add(stopAfter)
 	perIP := map[string]int{}
 	active := 0
 	for time.Now().Before(deadline) {
-		ln.(*net.TCPListener).SetDeadline(time.Now().Add(500 * time.Millisecond))
+		ln.(*net.TCPListener).SetDeadline(time.Now().Add(min(500*time.Millisecond, time.Until(deadline))))
 		conn, err := ln.Accept()
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
@@ -287,33 +322,52 @@ func liveAccept(p TarpitPolicy, stopAfter time.Duration) ([]ConnEvent, error) {
 			}
 			break
 		}
-		ra := conn.RemoteAddr().String()
-		host, _, _ := net.SplitHostPort(ra)
+		host, srcPort, _ := net.SplitHostPort(conn.RemoteAddr().String())
+		e := ConnEvent{Time: time.Now(), SrcIP: host, SrcPort: atoiSafe(srcPort), DstPort: port, Action: "accept"}
+		mu.Lock()
 		if active >= p.MaxConns || perIP[host] >= p.MaxPerIP {
 			conn.Close()
-			events = append(events, ConnEvent{Time: time.Now(), SrcIP: host, Action: "reject", Note: "limit"})
+			e.Action, e.Note = "reject", "limit"
+			events = append(events, e)
+			mu.Unlock()
 			continue
 		}
 		active++
 		perIP[host]++
-		events = append(events, ConnEvent{Time: time.Now(), SrcIP: host, Action: "accept"})
-		go func(c net.Conn, h string) {
-			defer func() { c.Close(); active--; perIP[h]-- }()
-			if p.Banner != "" {
-				c.Write([]byte(p.Banner))
+		events = append(events, e)
+		go func(c net.Conn, h string, at int) {
+			defer func() {
+				c.Close()
+				mu.Lock()
+				active--
+				perIP[h]--
+				mu.Unlock()
+			}()
+			send := func(b []byte) bool {
+				c.SetWriteDeadline(time.Now().Add(time.Second))
+				n, err := c.Write(b)
+				mu.Lock()
+				events[at].Bytes += int64(n)
+				mu.Unlock()
+				return err == nil
 			}
-			buf := []byte{0x00}
+			if p.Banner != "" {
+				send([]byte(p.Banner))
+			}
+			buf := make([]byte, p.WindowBytes)
 			end := time.Now().Add(time.Duration(p.IdleTimeoutS) * time.Second)
 			for time.Now().Before(end) {
-				c.SetWriteDeadline(time.Now().Add(time.Second))
-				if _, err := c.Write(buf[:p.WindowBytes]); err != nil {
+				if !send(buf) {
 					return
 				}
 				time.Sleep(time.Duration(p.DelayMS) * time.Millisecond)
 			}
-		}(conn, host)
+		}(conn, host, len(events)-1)
+		mu.Unlock()
 	}
-	return events, nil
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]ConnEvent(nil), events...), nil
 }
 
 func demoEvents() []ConnEvent { return simulateTarpit(defaultPolicy(), 40) }

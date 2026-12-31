@@ -45,6 +45,10 @@ func runSelfTest() int {
 	check("systemd unit mentions ExecStart", strings.Contains(sys, "ExecStart"))
 
 	nft := renderNftRedirect(p, 22)
+	check("the service really starts the tarpit", strings.Contains(sys, "--live"))
+	_, badLine := parseEventLine("hello world this is garbage")
+	v6, goodLine := parseEventLine("2026-12-30T10:00:00Z [2001:db8::1]:5000 2222 accept 3")
+	check("log lines: garbage refused, IPv6 read", !badLine && goodLine && v6.SrcIP == "2001:db8::1" && v6.SrcPort == 5000)
 	check("nft redirect mentions nft/redirect", strings.Contains(strings.ToLower(nft), "nft") || strings.Contains(strings.ToLower(nft), "redirect") || strings.Contains(nft, "dnat"))
 
 	bv := renderBannerVariants()

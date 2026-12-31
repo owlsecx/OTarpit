@@ -4,16 +4,16 @@
 stall policy · attacker simulation · log analysis · systemd / nftables helpers</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000" alt="Platform Linux"/>
-  <img src="https://img.shields.io/badge/Category-ONet-0a0a0a?style=flat-square&labelColor=b30000" alt="Category ONet"/>
-  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000" alt="License GPL-3.0-only"/>
-  <img src="https://img.shields.io/badge/Go-1.22%2B-0a0a0a?style=flat-square&labelColor=b30000" alt="Go 1.22+"/>
-  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000" alt="OwlSec Toolkit"/>
-  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000" alt="Version 1.0"/>
+  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Category-ONet-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Go-1.22%2B-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-2.0.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
 <p align="center">
-  <a href="https://github.com/owlsecx/OTarpit/releases/tag/v1.0"><b>⬇️ Download v1.0</b></a> ·
+  <a href="https://github.com/owlsecx/OTarpit/releases/tag/v2.0.0"><b>⬇️ Download v2.0.0</b></a> ·
   <a href="https://owlsec.org"><b>owlsec.org</b></a>
 </p>
 
@@ -44,7 +44,7 @@ Slowing scanners beats blocking them when you want attribution. I wanted a stick
 
 - **Sticky TCP tarpit** to slow scanners on ports you choose
 - **Stats and packet notes** with ATT&CK context
-- txt / md / json / SARIF reports
+- txt / md / json / csv / SARIF / HTML reports
 - Interactive menu, demo and built-in self-test
 - Standard library only — one static binary, fully offline
 
@@ -60,7 +60,7 @@ Slowing scanners beats blocking them when you want attribution. I wanted a stick
 ## 📥 Install / Download
 
 **Prebuilt Linux x86-64 binary** — download `OTarpit` from the
-[v1.0 release](https://github.com/owlsecx/OTarpit/releases/tag/v1.0):
+[v2.0.0 release](https://github.com/owlsecx/OTarpit/releases/tag/v2.0.0):
 
 ```bash
 chmod +x OTarpit
@@ -99,6 +99,11 @@ OTarpit --emit nft
 
 Run `OTarpit` with no flags for the interactive menu. `--help` lists every flag.
 
+The event log for `--log` has one line per event:
+`TIME SRC:PORT DSTPORT accept|reject|timeout|close [BYTES] [NOTE]`, with the time in RFC 3339 form.
+
+---
+
 ---
 
 ## 🗂️ Project layout
@@ -117,6 +122,8 @@ mitre.go     ATT&CK reference and tagging
 tui.go       interactive menu
 help.go      in-app help pages
 selftest.go  built-in self-tests
+htmlreport.go  HTML report
+html.go      the page frame of the HTML report
 ```
 
 ---
